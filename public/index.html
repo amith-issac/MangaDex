@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Dodger</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #0a0a0f;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            touch-action: none;
+        }
+        
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+            background: linear-gradient(180deg, #0a0a0f 0%, #1a1a2e 100%);
+        }
+        
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            text-align: center;
+            z-index: 100;
+            pointer-events: none;
+        }
+        
+        #score {
+            font-size: 32px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #00ffff, 0 0 20px #00ffff;
+        }
+        
+        #highScore {
+            font-size: 18px;
+            margin-top: 5px;
+            text-shadow: 0 0 5px #ff00ff;
+        }
+        
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(10, 10, 15, 0.9);
+            z-index: 200;
+        }
+        
+        #gameOverScreen {
+            display: none;
+        }
+        
+        h1 {
+            font-size: 48px;
+            color: #00ffff;
+            text-shadow: 0 0 20px #00ffff, 0 0 40px #00ffff;
+            margin-bottom: 20px;
+        }
+        
+        .subtitle {
+            font-size: 20px;
+            color: #ff00ff;
+            text-shadow: 0 0 10px #ff00ff;
+            margin-bottom: 30px;
+        }
+        
+        button {
+            padding: 15px 40px;
+            font-size: 24px;
+            background: transparent;
+            color: #00ffff;
+            border: 3px solid #00ffff;
+            border-radius: 30px;
+            cursor: pointer;
+            text-shadow: 0 0 10px #00ffff;
+            box-shadow: 0 0 10px #00ffff, inset 0 0 10px #00ffff;
+            transition: all 0.3s;
+        }
+        
+        button:hover {
+            background: #00ffff;
+            color: #0a0a0f;
+            box-shadow: 0 0 30px #00ffff, inset 0 0 30px #00ffff;
+        }
+        
+        .instructions {
+            margin-top: 30px;
+            color: #aaa;
+            font-size: 16px;
+            text-align: center;
+            line-height: 1.8;
+        }
+        
+        #finalScore {
+            font-size: 36px;
+            color: #00ff00;
+            text-shadow: 0 0 15px #00ff00;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui">
+        <div id="score">0</div>
+        <div id="highScore">High Score: 0</div>
+    </div>
+    
+    <div id="startScreen">
+        <h1>NEON DODGER</h1>
+        <div class="subtitle">Dodge the Red. Collect the Blue.</div>
+        <button id="startBtn">PLAY</button>
+        <div class="instructions">
+            ← → Arrow Keys or A/D to Move<br>
+            Touch left/right side of screen on mobile<br>
+            Avoid red obstacles • Collect blue orbs for points
+        </div>
+    </div>
+    
+    <div id="gameOverScreen">
+        <h1>GAME OVER</h1>
+        <div id="finalScore">Score: 0</div>
+        <button id="restartBtn">PLAY AGAIN</button>
+    </div>
+    
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Set canvas size
+        function resizeCanvas() {
+            canvas.width = Math.min(window.innerWidth, 800);
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+        
+        // Game state
+        let gameRunning = false;
+        let score = 0;
+        let highScore = localStorage.getItem('neonDodgerHighScore') || 0;
+        document.getElementById('highScore').textContent = `High Score: ${highScore}`;
+        
+        // Player
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 100,
+            width: 40,
+            height: 40,
+            speed: 8,
+            dx: 0,
+            color: '#00ffff'
+        };
+        
+        // Arrays for game objects
+        let obstacles = [];
+        let particles = [];
+        let powerups = [];
+        let stars = [];
+        
+        // Initialize stars background
+        for (let i = 0; i < 100; i++) {
+            stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 2 + 1,
+                speed: Math.random() * 2 + 1
+            });
+        }
+        
+        // Input handling
+        let keys = {};
+        
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+        
+        // Touch controls
+        canvas.addEventListener('touchstart', handleTouch);
+        canvas.addEventListener('touchmove', handleTouch);
+        canvas.addEventListener('touchend', () => {
+            player.dx = 0;
+        });
+        
+        function handleTouch(e) {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            const touchX = touch.clientX - rect.left;
+            
+            if (touchX < canvas.width / 2) {
+                player.dx = -player.speed;
+            } else {
+                player.dx = player.speed;
+            }
+        }
+        
+        // Create obstacle
+        function createObstacle() {
+            const width = Math.random() * 100 + 50;
+            obstacles.push({
+                x: Math.random() * (canvas.width - width),
+                y: -50,
+                width: width,
+                height: 30,
+                speed: Math.random() * 3 + 3 + score / 500,
+                color: '#ff0044'
+            });
+        }
+        
+        // Create powerup
+        function createPowerup() {
+            powerups.push({
+                x: Math.random() * (canvas.width - 30),
+                y: -30,
+                size: 20,
+                speed: 4,
+                color: '#0088ff'
+            });
+        }
+        
+        // Create particles
+        function createParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1,
+                    color: color
+                });
+            }
+        }
+        
+        // Update game
+        function update() {
+            if (!gameRunning) return;
+            
+            // Player movement with keyboard
+            if (keys['ArrowLeft'] || keys['a'] || keys['A']) {
+                player.dx = -player.speed;
+            } else if (keys['ArrowRight'] || keys['d'] || keys['D']) {
+                player.dx = player.speed;
+            } else if (!('ontouchstart' in window)) {
+                player.dx = 0;
+            }
+            
+            player.x += player.dx;
+            
+            // Boundary check
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+            
+            // Update stars
+            stars.forEach(star => {
+                star.y += star.speed;
+                if (star.y > canvas.height) {
+                    star.y = 0;
+                    star.x = Math.random() * canvas.width;
+                }
+            });
+            
+            // Spawn obstacles
+            if (Math.random() < 0.03 + score / 10000) {
+                createObstacle();
+            }
+            
+            // Spawn powerups
+            if (Math.random() < 0.01) {
+                createPowerup();
+            }
+            
+            // Update obstacles
+            obstacles.forEach((obs, index) => {
+                obs.y += obs.speed;
+                
+                // Collision detection
+                if (player.x < obs.x + obs.width &&
+                    player.x + player.width > obs.x &&
+                    player.y < obs.y + obs.height &&
+                    player.y + player.height > obs.y) {
+                    gameOver();
+                }
+                
+                // Remove off-screen obstacles
+                if (obs.y > canvas.height) {
+                    obstacles.splice(index, 1);
+                    score += 10;
+                    document.getElementById('score').textContent = score;
+                }
+            });
+            
+            // Update powerups
+            powerups.forEach((pup, index) => {
+                pup.y += pup.speed;
+                
+                // Collection detection
+                const dx = (player.x + player.width/2) - (pup.x + pup.size/2);
+                const dy = (player.y + player.height/2) - (pup.y + pup.size/2);
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < player.width/2 + pup.size/2) {
+                    powerups.splice(index, 1);
+                    score += 50;
+                    document.getElementById('score').textContent = score;
+                    createParticles(pup.x + pup.size/2, pup.y + pup.size/2, '#0088ff', 10);
+                }
+                
+                if (pup.y > canvas.height) {
+                    powerups.splice(index, 1);
+                }
+            });
+            
+            // Update particles
+            particles.forEach((p, index) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.02;
+                
+                if (p.life <= 0) {
+                    particles.splice(index, 1);
+                }
+            });
+        }
+        
+        // Draw game
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#0a0a0f';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw stars
+            stars.forEach(star => {
+                ctx.fillStyle = `rgba(255, 255, 255, ${star.size / 3})`;
+                ctx.beginPath();
+                ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            
+            // Draw player with glow
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = player.color;
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            
+            // Draw obstacles
+            obstacles.forEach(obs => {
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = obs.color;
+                ctx.fillStyle = obs.color;
+                ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+            });
+            
+            // Draw powerups
+            powerups.forEach(pup => {
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = pup.color;
+                ctx.fillStyle = pup.color;
+                ctx.beginPath();
+                ctx.arc(pup.x + pup.size/2, pup.y + pup.size/2, pup.size/2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            
+            // Draw particles
+            particles.forEach(p => {
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = p.color;
+                ctx.fillStyle = `rgba(${hexToRgb(p.color)}, ${p.life})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            
+            ctx.shadowBlur = 0;
+        }
+        
+        // Helper function
+        function hexToRgb(hex) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? 
+                `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}` : 
+                '255, 255, 255';
+        }
+        
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Start game
+        function startGame() {
+            gameRunning = true;
+            score = 0;
+            obstacles = [];
+            powerups = [];
+            particles = [];
+            player.x = canvas.width / 2;
+            document.getElementById('score').textContent = '0';
+            document.getElementById('startScreen').style.display = 'none';
+            document.getElementById('gameOverScreen').style.display = 'none';
+        }
+        
+        // Game over
+        function gameOver() {
+            gameRunning = false;
+            createParticles(player.x + player.width/2, player.y + player.height/2, '#00ffff', 30);
+            
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('neonDodgerHighScore', highScore);
+                document.getElementById('highScore').textContent = `High Score: ${highScore}`;
+            }
+            
+            document.getElementById('finalScore').textContent = `Score: ${score}`;
+            document.getElementById('gameOverScreen').style.display = 'flex';
+        }
+        
+        // Event listeners
+        document.getElementById('startBtn').addEventListener('click', startGame);
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+        
+        // Start the game loop
+        gameLoop();
+    </script>
+</body>
+</html>
